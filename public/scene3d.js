@@ -57,9 +57,11 @@ export function createWorld(canvas,quality=initialQuality()){
  const overlay=document.createElement('canvas');overlay.className='tactical-overlay';overlay.setAttribute('aria-hidden','true');canvas.parentElement.appendChild(overlay);const hud=overlay.getContext('2d');let w=900,h=650;
  function resize(){const r=canvas.getBoundingClientRect();w=r.width;h=r.height;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();overlay.width=w;overlay.height=h;}
  new ResizeObserver(resize).observe(canvas);resize();
- const occlusionRay=new THREE.Raycaster();
+ const occlusionRay=new THREE.Raycaster(),occlusionEntry=new THREE.Vector3();
+ const buildingBounds=buildings.map(building=>new THREE.Box3().setFromObject(building.group));
  const raycaster=new THREE.Raycaster(),ground=new THREE.Plane(UP,0),intersection=new THREE.Vector3();
  function aimAt(mouse,p){raycaster.setFromCamera(new THREE.Vector2(mouse.x/w*2-1,-mouse.y/h*2+1),camera);if(raycaster.ray.intersectPlane(ground,intersection))return Math.atan2(intersection.z-p.y*S,intersection.x-p.x*S);return p.angle;}
+ function movementYaw(){const m=camera.matrixWorld.elements;return Math.atan2(m[8],m[10]);}
  function minimap(run){const mw=106,mh=79,x=w-mw-17,y=h-mh-80;if(w<600)return;hud.fillStyle='#0a1829bb';hud.fillRect(x,y,mw,mh);hud.strokeStyle='#97b1b244';hud.strokeRect(x,y,mw,mh);hud.save();hud.translate(x,y);hud.scale(mw/WORLD.width,mh/WORLD.height);hud.fillStyle='#96ada27a';for(const p of LAND){hud.beginPath();p.forEach(([x,z],i)=>i?hud.lineTo(x,z):hud.moveTo(x,z));hud.closePath();hud.fill();}hud.fillStyle='#b8a480aa';for(const b of BRIDGES)hud.fillRect(b.x,b.y,b.w,b.h);hud.fillStyle='#f4cc8a';hud.beginPath();hud.arc(run.player.x,run.player.y,50,0,7);hud.fill();hud.restore();}
  function draw(t,dt,run,playing,community,options={}){
   voyage.update(run,t);
@@ -113,7 +115,19 @@ export function createWorld(canvas,quality=initialQuality()){
   }
   const heroPoint=new THREE.Vector3(px,1.25,pz),sight=heroPoint.clone().sub(camera.position),sightDistance=sight.length();occlusionRay.set(camera.position,sight.normalize());occlusionRay.far=Math.max(0,sightDistance-.4);
   canvas.dataset.sceneryOccluded=String(sceneryVisibility.update(camera,heroPoint,dt,playing));
-  for(const building of buildings){if(!building.group.visible)continue;const obstructs=playing&&occlusionRay.intersectObject(building.group,true).length>0;building.opacity+=((obstructs?.18:1)-building.opacity)*(1-Math.exp(-dt*14));for(const [source,material] of building.materials){for(const slot of ['map','normalMap','roughnessMap','bumpMap'])if(material[slot]!==source[slot]){material[slot]=source[slot];material.needsUpdate=true;}material.color.copy(source.color);if(material.normalScale&&source.normalScale)material.normalScale.copy(source.normalScale);material.transparent=true;material.opacity=building.opacity;material.depthWrite=building.opacity>.95;}building.group.traverse(n=>{if(n.isMesh)n.castShadow=building.opacity>.95;});}
+  for(const [i,building] of buildings.entries()){
+   if(!building.group.visible)continue;
+   const bounds=buildingBounds[i];
+   const hit=playing&&occlusionRay.ray.intersectBox(bounds,occlusionEntry);
+   const obstructs=hit&&(bounds.containsPoint(camera.position)||camera.position.distanceTo(hit)<=occlusionRay.far)&&occlusionRay.intersectObject(building.group,true).length>0;
+   building.opacity+=((obstructs?.18:1)-building.opacity)*(1-Math.exp(-dt*14));
+   for(const [source,material] of building.materials){
+    for(const slot of ['map','normalMap','roughnessMap','bumpMap'])if(material[slot]!==source[slot]){material[slot]=source[slot];material.needsUpdate=true;}
+    material.color.copy(source.color);if(material.normalScale&&source.normalScale)material.normalScale.copy(source.normalScale);
+    material.transparent=true;material.opacity=building.opacity;material.depthWrite=building.opacity>.95;
+   }
+   building.group.traverse(n=>{if(n.isMesh)n.castShadow=building.opacity>.95;});
+  }
   cinema.render(scene,camera,qualityPreset(quality).bloom);hud.clearRect(0,0,w,h);
   if(playing&&run){
    for(const e of [...run.enemies,run.boss]){
@@ -156,5 +170,5 @@ export function createWorld(canvas,quality=initialQuality()){
     const measured=meter.read();canvas.dataset.frameP95Ms=measured.frame.p95Ms.toFixed(2);canvas.dataset.cpuP95Ms=measured.cpu.p95Ms.toFixed(2);canvas.dataset.frameSamples=String(measured.frame.samples);canvas.dataset.metricsAt=String(performance.now());canvas.dataset.graphicsQuality=quality;
   }
  }
- return {draw,aimAt,setOrbit(value){orbit=value;},setMode(value){mode=value;},setQuality(value){quality=['low','medium','high'].includes(value)?value:'high';harbourAssets.setQuality(quality);waterMaterial.uniforms.detail.value=quality==='low'?0:1;const preset=qualityPreset(quality);renderer.setPixelRatio(Math.min(devicePixelRatio,preset.pixelRatio));renderer.shadowMap.enabled=preset.shadows;grass.visible=preset.foliage;harbourPlants.visible=preset.foliage;meter.reset();resize();},getInfo(){return {engine:'Three.js',revision:THREE.REVISION,quality,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,...meter.read()};}};
+ return {draw,aimAt,movementYaw,setOrbit(value){orbit=value;},setMode(value){mode=value;},setQuality(value){quality=['low','medium','high'].includes(value)?value:'high';harbourAssets.setQuality(quality);waterMaterial.uniforms.detail.value=quality==='low'?0:1;const preset=qualityPreset(quality);renderer.setPixelRatio(Math.min(devicePixelRatio,preset.pixelRatio));renderer.shadowMap.enabled=preset.shadows;grass.visible=preset.foliage;harbourPlants.visible=preset.foliage;meter.reset();resize();},getInfo(){return {engine:'Three.js',revision:THREE.REVISION,quality,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,...meter.read()};}};
 }

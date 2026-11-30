@@ -54,6 +54,18 @@ test('local movement responds before a server reply, normalizes diagonals and st
  const stopped=direct.step({dx:1,dy:0},1/60,800);assert.equal(stopped.vx,0);assert.equal(stopped.x,run.player.x);
  run.paused=true;direct.sync(run,900);assert.equal(direct.step({dx:1},.02,920).x,run.player.x);
 });
+test('visual guard responds immediately and a delayed attack snapshot does not pull a stopped player',()=>{
+ const run=createRun('guard-preview',0);
+ const view=new MovementPreview();view.sync(run,0);
+ assert.equal(view.step({guard:true},.016,16).guard,true);
+ assert.equal(run.player.guard,false);
+ assert.equal(view.step({guard:false},.016,32).guard,false);
+ const stopped=view.player.x;
+ const attack={...run,player:{...run.player,x:run.player.x-30,action:'light1',actionId:1}};
+ view.sync(attack,200,80);
+ assert.equal(view.step({},.05,250).x,stopped);
+ assert.equal(view.step({guard:true},.016,266).guard,false);
+});
 
 import {interactionFor,COMBO_HITS} from '../public/combat.js';
 import {SHRINE,HOME} from '../public/world.js';

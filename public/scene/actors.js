@@ -1,5 +1,5 @@
 import {firearmFor} from '../arsenal.js';
-import {meleeGrip,weaponMotion} from '../combat-presentation.js';
+import {confirmedPoseTime,meleeGrip,weaponMotion} from '../combat-presentation.js';
 import * as THREE from '../vendor/three.module.js';
 import {LAND,BRIDGES,HOME,SHRINE,BOSS,OBSTACLES,landAt} from '../game.js';
 import {walkable} from '../world.js';
@@ -110,7 +110,7 @@ export function animateActor(a,s,dt,t,camera,first){if(a.type==='player'){const 
   if(a.sample!==s){a.sample=s;a.sampleAt=t;}
   const horizon=s.preview?0:Math.min(.15,Math.max(0,t-a.sampleAt)+.025);
   let px=s.x,py=s.y;
-  for(let elapsed=0;elapsed<horizon;elapsed+=.02){const step=Math.min(.02,horizon-elapsed),dx=(s.vx||0)*step,dy=(s.vy||0)*step;if(walkable(px+dx,py,16))px+=dx;if(walkable(px,py+dy,16))py+=dy;}
+  if(s.vx||s.vy)for(let elapsed=0;elapsed<horizon;elapsed+=.02){const step=Math.min(.02,horizon-elapsed),dx=(s.vx||0)*step,dy=(s.vy||0)*step;if(dx&&walkable(px+dx,py,16))px+=dx;if(dy&&walkable(px,py+dy,16))py+=dy;}
   const tx=px*S,tz=py*S,oldX=a.root.position.x,oldZ=a.root.position.z;
   const teleported=first||!a.root.visible||s.arrival>0||Math.hypot(tx-oldX,tz-oldZ)>12;
   if(s.preview||teleported)a.root.position.set(tx,.01,tz);else{a.root.position.x+=(tx-oldX)*Math.min(1,dt*23);a.root.position.z+=(tz-oldZ)*Math.min(1,dt*23);a.root.position.y=.01;}
@@ -139,7 +139,10 @@ export function animateActor(a,s,dt,t,camera,first){if(a.type==='player'){const 
    leg.ankle.rotation.x=-hip-knee+Math.max(0,-wave)*.10*gaitAmplitude;
   });
   a.arms.forEach((arm,i)=>{arm.shoulder.rotation.set(.18+(walking?Math.sin(a.stride+(1-i)*Math.PI)*(s.sprinting?.55:.36)*forward:0),0,i?-.12:.12);arm.elbow.rotation.x=s.sprinting?.9:.35;});
-  if(a.actionId!==s.actionId||a.actionName!==s.action){a.actionId=s.actionId;a.actionName=s.action;a.poseTime=s.actionTime||0;}else a.poseTime=Math.max(s.actionTime||0,Math.min(s.actionDuration||0,(a.poseTime||0)+dt));const attack=s.action,phase=s.actionDuration?Math.min(1,a.poseTime/s.actionDuration):0;
+  const newAction=a.actionId!==s.actionId||a.actionName!==s.action;
+  a.poseTime=confirmedPoseTime(s,a.poseTime||0,dt,newAction,a.chamber);
+  a.actionId=s.actionId;a.actionName=s.action;a.chamber=s.armedAnticipation;
+  const attack=s.action,phase=s.actionDuration?Math.min(1,a.poseTime/s.actionDuration):0;
   if(['light1','light2','heavy','finisher'].includes(attack)){
    const heavy=attack==='heavy'||attack==='finisher',hit=heavy?.41:.33;
    const anticipation=Math.min(1,phase/hit),release=Math.min(1,Math.max(0,(phase-hit)/.30));

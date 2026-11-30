@@ -1,4 +1,15 @@
 import {firearmFor} from './arsenal.js';
+export function cameraRelativeMove(dx,dy,cameraYaw){
+ const cos=Math.cos(cameraYaw),sin=Math.sin(cameraYaw);
+ return {dx:dx*cos+dy*sin,dy:dy*cos-dx*sin};
+}
+
+// A released click still has a direction while its buffered swing is starting.
+export function queuedPointerAim(cue,player,now){
+ if(!cue||now-cue.time>=750)return null;
+ if(player.actionId!==cue.actionId&&(player.hitDone||player.action==='idle'||player.action==='roll'))return null;
+ return cue.angle;
+}
 // Input intents only. The simulation decides whether a move can execute.
 export function stickIntent(x,y,radius=44){const length=Math.hypot(x,y),scale=length>radius?radius/length:1;return {x:x*scale,y:y*scale,axis:Math.abs(x)>radius*.25?(x<0?-1:1):0,jump:y<-radius*.55,crouch:y>radius*.55};}
 export function arcadeStrike(f){

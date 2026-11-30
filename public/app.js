@@ -4,7 +4,7 @@ const arenaPicker=createArenaPicker();
 import {REGIONS,regionName,foundWeapons,voyageRank} from './voyage-data.js';
 import {explorationPrompt} from './exploration.js';
 import {gunTarget,strikeAnticipation} from './combat-presentation.js';
-import {soloStrike,meleeAim} from './mobile-controls.js';
+import {soloStrike,meleeAim,cameraRelativeMove,queuedPointerAim} from './mobile-controls.js';
 import {mixerMarkup,bindMixer} from './audio-controls.js';
 import {AdventureAudio} from './audio.js';
 const soundtrack=new AdventureAudio();
@@ -16,7 +16,7 @@ import {createAdventureUI} from './adventure.js';
 import {WEAPONS} from './catalog.js';
 import {ATTACKS,COMBO_HITS,POWERUPS,interactionFor,weaponAttack} from './combat.js';
 let autoGunAim=true;
-let adventure=null,lockedTarget=null,actionIds={},commandCounter=Date.now()*10,strikeCue=null;
+let adventure=null,lockedTarget=null,actionIds={},commandCounter=Date.now()*10,strikeCue=null,pointerCue=null,inputEpoch=0;
 const weaponShortcuts=['axe','sword','spear','pulse-carbine','rift-scattergun'];
 function pressAction(action){
  pulses[action]=true;
@@ -39,7 +39,7 @@ function toast(message){$('toast').textContent=message;$('toast').classList.add(
 function message(text){$('worldMessage').textContent=text;$('worldMessage').classList.remove('hidden');clearTimeout(messageTimer);messageTimer=setTimeout(()=>$('worldMessage').classList.add('hidden'),3400);}
 function raven(text){$('ravenLine').textContent='“'+text+'”';clearTimeout(ravenTimer);}
 async function api(route,data){const response=await fetch('/api/'+route,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(8000)});let value;try{value=await response.json();}catch{throw Error('The game server is unavailable. Your saved progress is safe.');}if(!response.ok)throw Error(value.error||'The request failed.');return value;}
-function resetInput(){keys.clear();strikeCue=null;pulses={attack:false,dodge:false,storm:false,interact:false};touch={dx:0,dy:0,attack:false,dodge:false,storm:false,interact:false};$('joystickThumb').style.transform='';document.querySelectorAll('.touch-actions .held').forEach(b=>b.classList.remove('held'));}
+function resetInput(){inputEpoch++;keys.clear();strikeCue=null;pointerCue=null;actionIds={};pulses={};touch={dx:0,dy:0};stickPointer=null;$('joystickThumb').style.transform='';document.querySelectorAll('.touch-actions .held').forEach(b=>b.classList.remove('held'));}
 function modal(html,kind='info'){resetInput();dialogKind=kind;$('modalContent').innerHTML=html;if(!$('modal').open)$('modal').showModal();}
 function closeModal(){$('modal').close();dialogKind='';resetInput();canvas.focus({preventScroll:true});}
 $('closeModal').onclick=closeModal;$('modal').addEventListener('close',()=>{dialogKind='';resetInput();adventure?.closed();});
@@ -59,7 +59,7 @@ async function begin(){
  try{
   await prepareWorld();
   const data=await api('start',{arena});
-  run=data.run;syncWeapons();movementPreview.sync(run,performance.now());setPlaying(true);
+  run=data.run;aim=run.player.angle;syncWeapons();movementPreview.sync(run,performance.now());setPlaying(true);
   raven('Land three hits to charge Stormbreaker, then tap Combo. Tap nearby prompts to open caches and shops.');
   message(run.mode==='survival'?'SURVIVAL · HOLD THE LINE':'CHAPTER '+(run.chapter||1)+' · '+chapterNames[(run.chapter||1)-1]);
  }catch(error){toast(error.message);}
@@ -112,20 +112,59 @@ function survivalPressure(run){
  return 'Next wave in '+Math.ceil(Math.max(0,run.nextWave))+'s';
 }
 function updateHUD(){if(!run||!playing)return;const p=run.player;$('powerStatus').textContent=p.powerup&&p.powerTime>0?POWERUPS[p.powerup].name+' · '+Math.ceil(p.powerTime)+'s · '+POWERUPS[p.powerup].description:'CORE CHARGE · '+(run.kills%3)+' / 3 bots';$('counterStatus').textContent=p.riposteWindow>0?'COUNTER READY · Strike now':'Guard just before impact to counter';$('comboBtn').firstChild.textContent=weaponAttack(p,'finisher').name+' ';$('soloStrike').textContent=soloStrike(p).label;$('touchHeal').classList.toggle('hidden',p.hp>=p.maxHp||!p.potions);$('hpText').textContent=`${p.hp} / ${p.maxHp}`;$('hpFill').style.width=(p.hp/p.maxHp*100)+'%';$('salvageText').textContent=run.salvage;const secs=Math.floor(run.elapsed);$('timeText').textContent=Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0');const bossActive=run.boss.awake&&!run.bossDead;$('bossBar').classList.toggle('hidden',!bossActive);$('bossFill').style.width=(run.boss.hp/run.boss.maxHp*100)+'%';$('bossPhase').textContent=run.boss.phase===2?'The tide rises · enraged':'Guardian of the broken pulse';const area=regionName(p)||(p.x>1500?'THE DROWNED TEMPLE':p.y<1060&&p.x<900?'RAVEN’S HOLLOW':p.y<1300?'THE WHISPERING GROVE':'THE LAST HARBOUR');$('areaLabel').textContent=(run.mode==='survival'?'WAVE '+run.wave:'CH '+(run.chapter||1))+' · '+area;$('areaSub').textContent=run.mode==='survival'?(run.kills+' bots defeated · '+run.score+' points · '+survivalPressure(run)):run.travel?run.travel.name+'…':run.bossDead?'Bring the heartbeat home':run.relic?'Find the guardian in the northeast':'Recover a relic from the shrine';const prompt=interactionFor(run);$('interaction').classList.toggle('hidden',!prompt);$('interaction').disabled=!prompt?.ready;$('interactionText').textContent=prompt?.label||'';const charged=(p.comboCharge||0)>=COMBO_HITS;$('comboBtn').classList.toggle('hidden',!charged||run.status!=='active'||touchEnabled);$('comboBtn').disabled=p.stamina<weaponAttack(p,'finisher').cost||p.action==='roll';$('staminaText').textContent=Math.ceil(p.stamina)+' / '+p.maxStamina;$('staminaFill').style.width=(p.stamina/p.maxStamina*100)+'%';$('comboText').textContent=(firearmFor(p.weapon)?weaponAttack(p,p.action)?.name:null)||ATTACKS[p.action]?.name||(p.guard?(p.guardAge<.2?'PARRY WINDOW':'GUARDING'):p.sprinting?'SPRINTING':p.comboWindow>0?'CHAIN OPEN · '+(p.combo===1?'J → BACKHAND':'K → STORMBREAKER'):'COMBO · '+(p.comboCharge||0)+' / '+COMBO_HITS+' HITS');$('potionText').textContent=p.potions;$('lockText').textContent=firearmFor(p.weapon)?(autoGunAim?(lockedTarget!==null?'AUTO · LOCKED':'AUTO · SEARCHING'):'MANUAL AIM'):lockedTarget!==null?'TARGET LOCKED':'T · LOCK TARGET';updateObjectives();}
-function input(consume=true){let dx=touch.dx+(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0),dy=touch.dy+(keys.has('KeyS')||keys.has('ArrowDown')?1:0)-(keys.has('KeyW')||keys.has('ArrowUp')?1:0);const worldDx=dx*Math.cos(orbit)+dy*Math.sin(orbit),worldDy=-dx*Math.sin(orbit)+dy*Math.cos(orbit);dx=worldDx;dy=worldDy;let lockedAngle=null;if(lockedTarget!==null){const target=[...run.enemies,run.boss].find(e=>e.id===lockedTarget&&e.hp>0);if(target&&distance(target,run.player)<550)lockedAngle=Math.atan2(target.y-run.player.y,target.x-run.player.x);else lockedTarget=null;}
- const pointerAttack=mouse.active&&(keys.has('Mouse')||keys.has('MouseHeavy'));
- aim=meleeAim({dx,dy,angle:aim,pointerAngle:pointerAttack&&world3d?world3d.aimAt(mouse,run.player):null,lockedAngle,assist:!!(pulses.combo||(touchEnabled&&(touch.attack||touch.heavy||pulses.attack||pulses.heavy))),player:run.player,enemies:[...run.enemies,...(run.boss.awake?[run.boss]:[])]});
+function input(consume=true){
+ const screenX=touch.dx+Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
+ const screenY=touch.dy+Number(keys.has('KeyS')||keys.has('ArrowDown'))-Number(keys.has('KeyW')||keys.has('ArrowUp'));
+ const {dx,dy}=cameraRelativeMove(screenX,screenY,world3d?.movementYaw()??orbit);
+ const player=movementPreview.player||run.player;
+ let lockedAngle=null;
+ if(lockedTarget!==null){
+  const target=[...run.enemies,run.boss].find(e=>e.id===lockedTarget&&e.hp>0);
+  if(target&&distance(target,player)<550)lockedAngle=Math.atan2(target.y-player.y,target.x-player.x);
+  else lockedTarget=null;
+ }
+ const pointerHeld=mouse.active&&(keys.has('Mouse')||keys.has('MouseHeavy'));
+ const pointerAngle=pointerHeld&&world3d?world3d.aimAt(mouse,player):queuedPointerAim(pointerCue,run.player,performance.now());
+ aim=meleeAim({dx,dy,angle:aim,pointerAngle,lockedAngle,assist:!!(pulses.combo||(touchEnabled&&(touch.attack||touch.heavy||pulses.attack||pulses.heavy))),player,enemies:[...run.enemies,...(run.boss.awake?[run.boss]:[])]});
  if(firearmFor(run.player.weapon)&&autoGunAim){
   const target=gunTarget(run.player,run.enemies,run.boss,lockedTarget);
   lockedTarget=target?.id??null;
   if(target)aim=Math.atan2(target.y-run.player.y,target.x-run.player.x);
  }
- const value={dx,dy,angle:aim,attack:pulses.attack||keys.has('KeyJ')||keys.has('Mouse')||touch.attack,combo:pulses.combo||keys.has('KeyC'),heavy:pulses.heavy||keys.has('KeyK')||keys.has('MouseHeavy')||touch.heavy,dodge:pulses.dodge||keys.has('Space')||touch.dodge,storm:pulses.storm||keys.has('KeyQ')||touch.storm,potion:pulses.potion||keys.has('KeyR')||touch.potion,guard:keys.has('KeyF')||touch.guard,sprint:keys.has('ShiftLeft')||keys.has('ShiftRight')||touch.sprint||(touchEnabled&&Math.hypot(touch.dx,touch.dy)>.92),interact:pulses.interact||keys.has('KeyE')||touch.interact,...actionIds};if(consume)pulses={};return value;}
+ const value={dx,dy,angle:aim,attack:pulses.attack||keys.has('KeyJ')||keys.has('Mouse')||touch.attack,combo:pulses.combo||keys.has('KeyC'),heavy:pulses.heavy||keys.has('KeyK')||keys.has('MouseHeavy')||touch.heavy,dodge:pulses.dodge||keys.has('Space')||touch.dodge,storm:pulses.storm||keys.has('KeyQ')||touch.storm,potion:pulses.potion||keys.has('KeyR')||touch.potion,guard:(!consume?false:pulses.guard)||keys.has('KeyF')||touch.guard,sprint:keys.has('ShiftLeft')||keys.has('ShiftRight')||touch.sprint||(touchEnabled&&Math.hypot(touch.dx,touch.dy)>.92),interact:pulses.interact||keys.has('KeyE')||touch.interact,...actionIds};if(consume)pulses={};return value;}
 
 let lastNetworkSend=-100,pendingInput=false,sendTimer=null;
-async function network(){if(!playing||!run||run.status!=='active'||run.inSafehouse||run.paused||networkBusy||performance.now()-lastNetworkSend<80)return;lastNetworkSend=performance.now();pendingInput=false;networkBusy=true;try{const i=$('modal').open?{dx:0,dy:0}:input();if(i.interact&&!$('modal').open&&adventure.nearby()&&!explorationPrompt(run)&&!(run.bossDead&&distance(run.player,run.home||HOME)<115)){await adventure.open(adventure.nearby());return;}if(i.interact&&run.relicReady&&!run.relic&&distance(run.player,run.shrine||SHRINE)<130&&!$('modal').open)showRelics();const data=await api('input',i);canvas.dataset.networkMs=String(Math.round(performance.now()-lastNetworkSend));delete canvas.dataset.networkError;acceptRun(data.run,lastNetworkSend);networkErrors=0;$('connection').textContent='Server connected';}catch(e){networkErrors++;canvas.dataset.networkError=e.message;$('connection').textContent='Reconnecting…';resetInput();if(networkErrors===2)toast('Connection interrupted. Movement stops until the server reconnects.');}finally{networkBusy=false;if(pendingInput)sendInputSoon();}}
+const acceptsInput=()=>playing&&run?.status==='active'&&!run.inSafehouse&&!run.paused;
+function sendInputSoon(){
+ if(!acceptsInput())return;
+ pendingInput=true;
+ if(networkBusy||sendTimer!==null)return;
+ const wait=Math.max(0,Math.ceil(80-(performance.now()-lastNetworkSend)));
+ sendTimer=setTimeout(()=>{sendTimer=null;network();},wait);
+}
+async function network(){
+ if(!acceptsInput()||networkBusy)return;
+ const sentAt=performance.now();
+ if(sentAt-lastNetworkSend<80){if(pendingInput)sendInputSoon();return;}
+ clearTimeout(sendTimer);sendTimer=null;
+ lastNetworkSend=sentAt;pendingInput=false;networkBusy=true;
+ const epoch=inputEpoch,runId=run.id;
+ try{
+  const i=$('modal').open?{dx:0,dy:0}:input();
+  if(i.interact&&!$('modal').open&&adventure.nearby()&&!explorationPrompt(run)&&!(run.bossDead&&distance(run.player,run.home||HOME)<115)){await adventure.open(adventure.nearby());return;}
+  if(i.interact&&run.relicReady&&!run.relic&&distance(run.player,run.shrine||SHRINE)<130&&!$('modal').open)showRelics();
+  const data=await api('input',i);
+  if(inputEpoch!==epoch||run?.id!==runId||run.paused)return;
+  canvas.dataset.networkMs=String(Math.round(performance.now()-sentAt));
+  delete canvas.dataset.networkError;acceptRun(data.run,sentAt);
+  networkErrors=0;$('connection').textContent='Server connected';
+ }catch(e){
+  if(inputEpoch!==epoch||run?.id!==runId)return;
+  networkErrors++;canvas.dataset.networkError=e.message;$('connection').textContent='Reconnecting…';resetInput();
+  if(networkErrors===2)toast('Connection interrupted. Movement stops until the server reconnects.');
+ }finally{networkBusy=false;if(pendingInput)sendInputSoon();}
+}
 setInterval(network,80);
-const sendInputSoon=()=>{pendingInput=true;if(networkBusy)return;clearTimeout(sendTimer);sendTimer=setTimeout(network,Math.max(0,80-(performance.now()-lastNetworkSend)));};
 function showRelics(){modal(`<span class="modal-eyebrow">THE ISLAND OFFERS A BARGAIN</span><h2>Choose your relic.</h2><p>Take one power into the temple. The choice lasts for this expedition.</p>${Object.entries(RELICS).map(([key,r])=>`<button class="choice" data-relic="${key}"><strong>${r.name}</strong><span>${r.text}</span></button>`).join('')}`,'relic');document.querySelectorAll('[data-relic]').forEach(b=>b.onclick=async()=>{try{const data=await api('relic',{relic:b.dataset.relic});acceptRun(data.run);closeModal();}catch(e){toast(e.message);}});}
 async function showResult(){if(run.mode==='survival'){
  modal('<span class="modal-eyebrow">SURVIVAL SERIES</span><h2>'+ (run.status==='dead'?'The last stand.':'Run ended.')+'</h2><p>'+ (run.status==='dead'?'Your server-verified survival record is saved.':'This interrupted run does not award a survival record.')+'</p><div class="stat-grid"><div><strong>'+run.kills+'</strong><small>BOTS DEFEATED</small></div><div><strong>'+run.wave+'</strong><small>WAVE REACHED</small></div><div><strong>'+Math.floor(run.elapsed)+'s</strong><small>TIME SURVIVED</small></div></div><p>Score: '+run.score+'</p><button id="again" class="primary">Try another run ↗</button>','result');$('again').onclick=async()=>{closeModal();await refresh();begin();};await refresh();return;
@@ -156,16 +195,28 @@ window.addEventListener('keydown',e=>{
   const select=$('weaponSelect'),option=[...select.options].find(o=>o.value===weapon);
   if(option&&!option.disabled&&select.value!==weapon){select.value=weapon;select.onchange();}
  }
- const action={KeyC:'combo',KeyJ:'attack',KeyK:'heavy',Space:'dodge',KeyQ:'storm',KeyR:'potion',KeyE:'interact'}[e.code];
- if(action&&!e.repeat)pressAction(action);
+ const action={KeyC:'combo',KeyJ:'attack',KeyK:'heavy',Space:'dodge',KeyQ:'storm',KeyR:'potion',KeyE:'interact',KeyF:'guard'}[e.code];
+ if(action&&!e.repeat){if(['attack','heavy','combo'].includes(action))pointerCue=null;pressAction(action);}
  if(e.code==='KeyT'&&!e.repeat)$('lockText').click();
  if(e.code==='Escape'){e.preventDefault();openPause();}
 });
 window.addEventListener('keyup',e=>{keys.delete(e.code);sendInputSoon();});
 window.addEventListener('keydown',e=>{if(!e.repeat)sendInputSoon();});window.addEventListener('blur',resetInput);document.addEventListener('visibilitychange',()=>{if(document.hidden){soundtrack.mixer.suspend();resetInput();if(playing&&!$('modal').open)openPause();}});
 canvas.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const box=canvas.getBoundingClientRect();mouse={x:e.clientX-box.left,y:e.clientY-box.top,active:true};});
-canvas.addEventListener('pointerdown',e=>{if(playing&&e.pointerType!=='touch'){const bounds=canvas.getBoundingClientRect();mouse={x:e.clientX-bounds.left,y:e.clientY-bounds.top,active:true};if(e.button===0){keys.add('Mouse');pressAction('attack');}if(e.button===2){keys.add('MouseHeavy');pressAction('heavy');}canvas.setPointerCapture(e.pointerId);sendInputSoon();}});
-canvas.addEventListener('pointerup',()=>{keys.delete('Mouse');keys.delete('MouseHeavy');sendInputSoon();});canvas.addEventListener('pointercancel',resetInput);canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointerdown',e=>{
+ if(!acceptsInput()||e.pointerType==='touch'||![0,2].includes(e.button))return;
+ const bounds=canvas.getBoundingClientRect();
+ mouse={x:e.clientX-bounds.left,y:e.clientY-bounds.top,active:true};
+ const player=movementPreview.player||run.player;
+ pointerCue={angle:world3d.aimAt(mouse,player),actionId:run.player.actionId,time:performance.now()};
+ keys.add(e.button===0?'Mouse':'MouseHeavy');
+ pressAction(e.button===0?'attack':'heavy');
+ canvas.setPointerCapture(e.pointerId);sendInputSoon();
+});
+canvas.addEventListener('pointerup',()=>{
+ if(pointerCue&&(keys.has('Mouse')||keys.has('MouseHeavy'))&&mouse.active)pointerCue.angle=world3d.aimAt(mouse,movementPreview.player||run.player);
+ keys.delete('Mouse');keys.delete('MouseHeavy');sendInputSoon();
+});canvas.addEventListener('pointercancel',resetInput);canvas.addEventListener('contextmenu',e=>e.preventDefault());
 const stick=$('joystick');let stickPointer=null;function stickMove(e){const box=stick.getBoundingClientRect();let x=e.clientX-box.left-box.width/2,y=e.clientY-box.top-box.height/2;const m=Math.hypot(x,y);if(m>35){x*=35/m;y*=35/m;}const radial=Math.hypot(x,y),amount=radial<4?0:Math.pow(Math.min(1,(radial-4)/31),.55);touch.dx=radial?x/radial*amount:0;touch.dy=radial?y/radial*amount:0;mouse.active=false;$('joystickThumb').style.transform=`translate(${x}px,${y}px)`;}
 stick.onpointerdown=e=>{if(stickPointer!==null)return;e.preventDefault();stickPointer=e.pointerId;stick.setPointerCapture(e.pointerId);stickMove(e);sendInputSoon();};stick.onpointermove=e=>{if(e.pointerId===stickPointer&&stick.hasPointerCapture(e.pointerId)){stickMove(e);sendInputSoon();}};stick.onpointerup=stick.onpointercancel=stick.onlostpointercapture=e=>{if(e.pointerId!==stickPointer)return;stickPointer=null;touch.dx=touch.dy=0;$('joystickThumb').style.transform='';sendInputSoon();};document.querySelectorAll('[data-action]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touch[b.dataset.action]=true;pressAction(b.dataset.action);b.classList.add('held');sendInputSoon();};b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>{touch[b.dataset.action]=false;b.classList.remove('held');sendInputSoon();};});
 
