@@ -10,11 +10,22 @@ const blend=(a,b,t)=>a+(b-a)*t;
 export function strikeAnticipation(player,cue,now){
  if(!cue||player.action!=='idle'||player.hp<=0||player.dashing>0||cue.actionId!==player.actionId)return null;
  const elapsed=(now-cue.time)/1000;
- if(elapsed<0||elapsed>=.15)return null;
+ if(elapsed<0||elapsed>=.50)return null;
  const action=strikeChoice(player,cue.kind),attack=weaponAttack(player,action);
  if(!attack||player.stamina<attack.cost)return null;
- const time=Math.min(elapsed,attack.hit*.25)*(1-ease((elapsed-.10)/.05));
+ const time=Math.min(elapsed,attack.hit*.40)*(1-ease((elapsed-.40)/.10));
  return {action,actionDuration:attack.duration,actionTime:time};
+}
+
+// Acknowledgement continues the local wind-up. Impact and follow-through
+// cannot run ahead of the authoritative contact frame.
+export function confirmedPoseTime(state,previous,dt,newAction,chamber){
+ const authoritative=state.actionTime||0,duration=state.actionDuration||0;
+ const estimated=newAction?Math.max(authoritative,chamber?.action===state.action?chamber.actionTime:0):
+  Math.max(authoritative,Math.min(duration,previous+dt));
+ const attack=weaponAttack(state,state.action);
+ if(attack&&state.hitDone===false)return Math.min(estimated,Math.max(0,attack.hit-.001));
+ return Math.min(duration,estimated);
 }
 export function weaponMotion(s,time){
  const attack=weaponAttack(s,s.action);

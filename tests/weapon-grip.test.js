@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three.module.js';
 import {aimJoint,orientHeld} from '../public/characters.js';
-import {meleeGrip,strikeAnticipation,weaponMotion} from '../public/combat-presentation.js';
+import {confirmedPoseTime,meleeGrip,strikeAnticipation,weaponMotion} from '../public/combat-presentation.js';
 import {weaponAttack} from '../public/combat.js';
 import {createHeldEffects} from '../public/scene/held-effects.js';
 test('weapon grip aims a joint under rotated parents without stretching or moving root',()=>{
@@ -76,7 +76,19 @@ test('the immediate strike cue never reaches a gameplay hit and expires on ackno
  assert.equal(weaponMotion({...p,...state},state.actionTime).contact,false);
  assert.equal(strikeAnticipation({...p,actionId:11},cue,1060),null);
  assert.equal(strikeAnticipation({...p,stamina:2},cue,1060),null);
- assert.equal(strikeAnticipation(p,cue,1160),null);
+ const waiting=strikeAnticipation(p,cue,1350);
+ assert.equal(weaponMotion({...p,...waiting},waiting.actionTime).contact,false);
+ assert.equal(strikeAnticipation(p,cue,1501),null);
+});
+
+test('the confirmed attack continues its chamber and cannot show impact ahead of the server',()=>{
+ const state={weapon:'axe',action:'light1',actionTime:0,actionDuration:.43,hitDone:false};
+ const chamber={action:'light1',actionTime:.045};
+ assert.equal(confirmedPoseTime(state,0,.016,true,chamber),chamber.actionTime);
+ const held=confirmedPoseTime(state,.115,.04,false);
+ assert.ok(held<weaponAttack(state,state.action).hit);
+ const hit={...state,hitDone:true,actionTime:.15};
+ assert.equal(confirmedPoseTime(hit,held,.016,false),.15);
 });
 
 test('heavy axe and spear poses lead with different shaft angles at windup and meet the aim at contact',()=>{

@@ -1,11 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stickIntent,arcadeStrike,soloStrike,bindMovementPad} from '../public/mobile-controls.js';
+import {stickIntent,arcadeStrike,soloStrike,bindMovementPad,cameraRelativeMove,meleeAim,queuedPointerAim} from '../public/mobile-controls.js';
 import {createMatch,step,acceptInput} from '../public/arcade/engine.js';
 import {beginAttack} from '../public/arcade/combat.js';
 import {MOVES} from '../public/arcade/config.js';
 test('pad deadzone, cardinal directions and diagonal clamp',()=>{
  assert.equal(stickIntent(2,2).axis,0);assert.equal(stickIntent(-40,0).axis,-1);assert.equal(stickIntent(40,0).axis,1);assert.ok(stickIntent(0,-40).jump);assert.ok(stickIntent(0,40).crouch);const v=stickIntent(200,200);assert.ok(Math.hypot(v.x,v.y)<=44.001);
+});
+test('Solo movement uses the rendered camera and preserves stick magnitude on a turn',()=>{
+ const right=cameraRelativeMove(1,0,Math.PI/2);
+ assert.ok(Math.abs(right.dx)<1e-10);assert.equal(right.dy,-1);
+ const diagonal=cameraRelativeMove(.3,-.4,Math.PI/5);
+ assert.ok(Math.abs(Math.hypot(diagonal.dx,diagonal.dy)-.5)<1e-10);
+});
+test('releasing a click preserves its aim through the windup while movement stays independent',()=>{
+ const cue={actionId:4,time:1000,angle:Math.PI/2};
+ const waiting={action:'idle',actionId:4},windup={action:'light1',actionId:5,hitDone:false};
+ for(const player of [waiting,windup]){
+  const pointerAngle=queuedPointerAim(cue,player,1220);
+  assert.equal(meleeAim({dx:1,dy:0,angle:0,pointerAngle}),cue.angle);
+ }
+ assert.equal(queuedPointerAim(cue,{...windup,hitDone:true},1400),null);
+ assert.equal(queuedPointerAim(cue,waiting,1750),null);
 });
 test('movement pad owns one pointer, jumps once per upward gesture, cancels to neutral',()=>{
  const calls=[],thumb={style:{}},el={querySelector:()=>thumb,getBoundingClientRect:()=>({left:0,top:0,width:100,height:100}),setPointerCapture(){}};

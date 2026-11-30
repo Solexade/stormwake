@@ -32,7 +32,7 @@ export function createHeldEffects(scene){
   }
   while(samples.length&&time-samples[0].time>LIFETIME)samples.shift();
   const tip=TIPS[state?.weapon];
-  if(enabled&&tip&&state.hp>0&&weaponMotion(state,actor.poseTime)?.contact){
+  if(enabled&&tip&&state.hp>0&&state.hitDone&&weaponMotion(state,actor.poseTime)?.contact){
    const outer=actor.weapon.localToWorld(new THREE.Vector3(state.weapon==='axe'?.28:0,tip,0));
    const last=samples.at(-1);
    if(last&&last.outer.distanceToSquared(outer)>5)samples.length=0;
